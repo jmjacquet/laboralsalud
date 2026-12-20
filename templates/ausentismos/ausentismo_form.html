@@ -5,7 +5,7 @@
 {% load crispy_forms_tags %}
 {% load humanize %}
 {% block extra_css %}
-	<link rel="stylesheet" href="{% static 'css/abms.css'%}?{% now "Ymd"%}" type="text/css" >
+	<link rel="stylesheet" href="{% static 'css/abms.css'%}?v={{ STATIC_VERSION }}" type="text/css" >
 {% endblock %}
 {% block extra_js %}
 {% endblock %}

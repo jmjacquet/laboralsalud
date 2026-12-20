@@ -36,6 +36,7 @@ from laboralsalud.utilidades import (
     mobile,
     esAdmin,
     ultimoMes,
+    request_cache,
 )
 from modal.views import AjaxCreateView, AjaxUpdateView
 from usuarios.utilidades import ver_permisos
@@ -59,16 +60,14 @@ class VariablesMixin(object):
 def getVariablesMixin(request, old_context = None):
 
     context = dict({}) if not old_context else old_context
+    cache = request_cache(request)
     usr = request.user
     try:
-        context["usuario"] = usuario_actual(request)
+        usuario = usuario_actual(request)
     except:
-        context["usuario"] = None
-
-    try:
-        context["usr"] = usr
-    except:
-        context["usr"] = None
+        usuario = None
+    context["usuario"] = usuario
+    context["usr"] = usr
 
     try:
         context["empresa"] = empresa_actual(request)
@@ -76,10 +75,13 @@ def getVariablesMixin(request, old_context = None):
         context["empresa"] = None
 
     try:
-        context["esAdmin"] = request.user.userprofile.id_usuario.tipoUsr == 0
+        es_admin = usuario.tipoUsr == 0
     except:
-        context["esAdmin"] = False
+        es_admin = False
+    context["esAdmin"] = es_admin
 
+    # ver_permisos ya guarda el resultado en el cache de la request, asi que
+    # esta llamada no repite la consulta aunque dispatch() la haya consultado.
     permisos_grupo = ver_permisos(request)
     context["permisos_grupo"] = permisos_grupo
     context["permisos_empelados"] = (
@@ -104,18 +106,38 @@ def getVariablesMixin(request, old_context = None):
         "inicio_controles" in permisos_grupo
     )
     context["inicio_turnos"] = "inicio_turnos" in permisos_grupo
-    context["info_sensible"] = (
-        "info_sensible" in permisos_grupo
-        or request.user.userprofile.id_usuario.tipoUsr == 0
-    )
-    context["info_medicos"] = (
-            "info_medicos" in permisos_grupo
-            or request.user.userprofile.id_usuario.tipoUsr <= 1
-    )
-    context["empresas"] = ent_empresa.objects.filter(baja=False)
+    context["info_sensible"] = ("info_sensible" in permisos_grupo) or es_admin
+    try:
+        es_medico_o_admin = usuario.tipoUsr <= 1
+    except:
+        es_medico_o_admin = False
+    context["info_medicos"] = ("info_medicos" in permisos_grupo) or es_medico_o_admin
+    if "empresas" not in cache:
+        # El template solo itera este listado; materializarlo evita volver a
+        # consultar la base cada vez que se renderiza el menu de empresas.
+        cache["empresas"] = list(ent_empresa.objects.filter(baja=False))
+    context["empresas"] = cache["empresas"]
     context["sitio_mobile"] = mobile(request)
     context["hoy"] = hoy()
     return context
+
+
+def empresas_del_agrupamiento(request, id):
+    """
+    Ids de empresas habilitadas para el usuario, opcionalmente filtradas por
+    agrupamiento. Reemplaza la llamada HTTP interna a
+    recargar_empresas_agrupamiento que hacia cada vista.
+    """
+    cache = request_cache(request)
+    key = "empresas_agrupamiento_%s" % id
+    if key not in cache:
+        empresas = ent_empresa.objects.filter(
+            id__in=empresas_habilitadas(request), baja=False
+        ).select_related("casa_central")
+        if int(id) > 0:
+            empresas = empresas.filter(agrupamiento__id=id)
+        cache[key] = list(empresas.values_list("id", flat=True))
+    return cache[key]
 
 
 class PrincipalView(VariablesMixin, TemplateView):
@@ -256,13 +278,8 @@ def recargar_empleados_empresa(request, id):
 
 
 def recargar_empresas_agrupamiento(request, id):
-    context = {}
-    empresas_hab = empresas_habilitadas(request)
-    empresas = ent_empresa.objects.filter(
-        id__in=empresas_hab, baja=False
-    ).select_related("casa_central")
-    if int(id) > 0:
-        empresas = empresas.filter(agrupamiento__id=id)
+    ids = empresas_del_agrupamiento(request, id)
+    empresas = ent_empresa.objects.filter(id__in=ids).select_related("casa_central")
     lista_empresas = [{"id": e.pk, "nombre": e.get_empresa()} for e in empresas]
     return JsonResponse(lista_empresas, safe=False)
 

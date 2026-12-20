@@ -5,8 +5,8 @@ import calendar
 import decimal
 import json
 from datetime import datetime, date
+from dateutil.relativedelta import relativedelta
 from decimal import Decimal
-from collections import namedtuple
 from django.contrib.auth.decorators import login_required
 from django.db.models import Q, Count, F, Sum, Max
 from django.db.models import Value as V
@@ -19,6 +19,7 @@ from django.urls import reverse
 from easy_pdf.rendering import render_to_pdf_response
 
 from ausentismos.models import ausentismo
+from .aggregates import anotar_dias, sumar_dias, sumar_dias_por
 from entidades.models import ent_empresa, ent_empleado, empleado_empresa_historico
 from general.views import (
     getVariablesMixin,
@@ -404,31 +405,22 @@ def reporteResumenAnual(request):
             .order_by("-total")[:4]
         )
 
-        id_grupos = [int(x["aus_grupop__pk"]) for x in aus_x_grupop_tot]
-
         listado = []
-        aus_x_grupop = []
+        max_grupop = 0
         for x in aus_x_grupop_tot:
             nombre = x["aus_grupop__patologia"]
             id = x["aus_grupop__pk"]
             datos = []
             for m in meses:
-                ausencias = en_mes_anio(m[0], m[1], ausentismos)
-                aus_x_grupop = list(
-                    ausencias.filter(aus_grupop__pk__in=id_grupos)
-                    .values("aus_grupop__patologia", "aus_grupop__pk")
-                    .annotate(total=Count("aus_grupop"))
-                    .order_by("-total")
-                    .values("aus_grupop__patologia", "aus_grupop__pk", "total")
+                # Un COUNT por grupo/mes en SQL reemplaza la iteracion completa
+                # del queryset dentro de cada mes y conserva la metrica original.
+                datos.append(
+                    en_mes_anio(m[0], m[1], ausentismos)
+                    .filter(aus_grupop__pk=id)
+                    .count()
                 )
-                total = sum(
-                    [int(p["total"]) for p in aus_x_grupop if id == p["aus_grupop__pk"]]
-                )
-                datos.append(total)
+            max_grupop = max(max_grupop, max(datos) if datos else 0)
             listado.append(dict(name=nombre, data=datos))
-
-        if aus_x_grupop:
-            max_grupop = max([max(l["data"]) for l in listado])
 
         context["max_grupop"] = max_grupop
         context["inculpables"] = json.dumps(inculpables, cls=DecimalEncoder)
@@ -489,15 +481,7 @@ def ausentismo_inculpable(ausentismos, fdesde, fhasta, dias_laborables, empleado
     ausentismos_inc = ausentismos_inc.filter(tipo_ausentismo=1)
     if ausentismos_inc:
         empleados_inc = ausentismos_inc.values("empleado").distinct().count()
-        # empleados_tot = 77
-        AusentismoFechasNT = namedtuple(
-            "AusentismoFechasNT", "aus_fcrondesde aus_fcronhasta"
-        )
-        fechas_aus_inc_list = [
-            AusentismoFechasNT(a.aus_fcrondesde, a.aus_fcronhasta)
-            for a in ausentismos_inc
-        ]
-        totales = tot_ausentes_inc(fdesde, fhasta, fechas_aus_inc_list)
+        totales = tot_ausentes_inc(fdesde, fhasta, ausentismos_inc)
         dias_caidos_tot = totales.get("totales", 0)
         # dias_caidos_tot = 67
         dias_trab_tot = (dias_laborables * empleados_tot) - dias_caidos_tot
@@ -612,18 +596,11 @@ def ausentismo_grupo_patologico(ausentismos, fdesde, fhasta):
         .annotate(total=Count("aus_grupop_id"))
         .order_by("-total")[:10]
     )
-    AusentismoFechasNT = namedtuple(
-        "AusentismoFechasNT", "grupop aus_fcrondesde aus_fcronhasta"
-    )
-    fechas_ausentismos_list = [
-        AusentismoFechasNT(a.aus_grupop_id, a.aus_fcrondesde, a.aus_fcronhasta)
-        for a in ausentismos.select_related("aus_grupop")
-    ]
     aus_x_grupop = []
     for a in aus_grupop:
         _id = a.get("aus_grupop_id")
-        aus_x_grupo = filter(lambda x: x.grupop == _id, fechas_ausentismos_list)
-        dias = dias_ausentes(fdesde, fhasta, aus_x_grupo)
+        # Antes se iteraba el queryset completo por cada grupo (O(n*grupos)).
+        dias = sumar_dias(ausentismos.filter(aus_grupop_id=_id), fdesde, fhasta)
         aus_x_grupop.append(
             {
                 "patologia": a.get("aus_grupop__patologia"),
@@ -680,24 +657,16 @@ def ausentismo_total_x_gerencia(
         .annotate(total=Coalesce(Count("agrup_id"), V(0)))
         .order_by("-total")
     )
-    AusentismoFechasNT = namedtuple(
-        "AusentismoFechasNT", "agrup aus_fcrondesde aus_fcronhasta"
-    )
-    fechas_ausentismos_list = [
-        AusentismoFechasNT(
-            a.empresa.agrupamiento.id, a.aus_fcrondesde, a.aus_fcronhasta
-        )
-        for a in aus_empr_con_agrupamiento
-    ]
     aus_x_agrupamiento = []
     tasa_aus_acum = 0
     for i, a in enumerate(agrupamientos_empresa):
         if i <= 7:
             a_id = a["agrup_id"]
-            aus_inc_agrup_list = filter(
-                lambda x: x.agrup == a_id, fechas_ausentismos_list
+            dias_caidos = sumar_dias(
+                aus_empr_con_agrupamiento.filter(empresa__agrupamiento_id=a_id),
+                fdesde,
+                fhasta,
             )
-            dias_caidos = dias_ausentes(fdesde, fhasta, aus_inc_agrup_list)
             tasa_ausentismo = calcular_tasa_ausentismo(
                 dias_caidos, dias_laborables, empleados_tot
             )
@@ -741,20 +710,12 @@ def ausentismo_total_x_sector(
         dias_caidos_tot, dias_laborables, empleados_tot
     )
 
-    AusentismoFechasNT = namedtuple(
-        "AusentismoFechasNT", "empresa_id aus_fcrondesde aus_fcronhasta"
-    )
-    fechas_ausentismos_list = [
-        AusentismoFechasNT(a.empresa_id, a.aus_fcrondesde, a.aus_fcronhasta)
-        for a in ausentismos_inc_sector
-    ]
     aus_x_sector = []
     tasa_aus_acum = 0
-    for i, e in enumerate(q_empresas):
-        ausentismos_inc_empresa = filter(
-            lambda x: x.empresa_id == e.id, fechas_ausentismos_list
+    for e in q_empresas:
+        dias_caidos = sumar_dias(
+            ausentismos_inc_sector.filter(empresa_id=e.id), fdesde, fhasta
         )
-        dias_caidos = dias_ausentes(fdesde, fhasta, ausentismos_inc_empresa)
         tasa_ausentismo = calcular_tasa_ausentismo(
             dias_caidos, dias_laborables, empleados_tot
         )
@@ -801,20 +762,27 @@ def ausencias_empleados_x_edad(
     if not ausentismos:
         return None
 
-    rango_0 = []
-    rango_1 = []
-    rango_2 = []
-    rango_3 = []
-    rangos = (rango_0, rango_1, rango_2, rango_3)
-    for a in ausentismos.select_related("empleado"):
-        edad = a.empleado.get_edad
-        i, f = get_franja_x_edad(edad)
-        rangos[i].append(a.id)
+    # La edad depende del empleado, no del ausentismo: se calcula una vez por
+    # empleado y los dias se suman agrupados en SQL (antes era un id__in gigante
+    # por franja).
+    empleados = ent_empleado.objects.filter(
+        id__in=ausentismos.values("empleado_id")
+    ).values_list("id", "fecha_nac").distinct()
+    franja_por_empleado = {}
+    for empl_id, fecha_nac in empleados:
+        try:
+            edad = relativedelta(date.today(), fecha_nac).years if fecha_nac else 0
+        except Exception:
+            edad = 0
+        franja_por_empleado[empl_id] = get_franja_x_edad(edad)[0]
+
+    dias_por_franja = [0, 0, 0, 0]
+    for fila in sumar_dias_por(ausentismos, fdesde, fhasta, "empleado_id"):
+        franja = franja_por_empleado.get(fila["empleado_id"], 0)
+        dias_por_franja[franja] += int(fila["dias"] or 0)
 
     totales = []
-    for i, r in enumerate(rangos):
-        aus_empl_rango = ausentismos.filter(id__in=r)
-        dias_caidos = dias_ausentes(fdesde, fhasta, aus_empl_rango)
+    for i, dias_caidos in enumerate(dias_por_franja):
         tasa_ausentismo = calcular_tasa_ausentismo(
             dias_caidos, dias_laborables, empleados_tot
         )
@@ -868,11 +836,11 @@ def dias_mes(mes, anio, fdesde, fhasta):
 
 
 def dias_ausentes(fdesde, fhasta, ausentismos):
-    tot = 0
-    fechas_desde_hasta = [(a.aus_fcrondesde, a.aus_fcronhasta) for a in ausentismos]
-    for f in fechas_desde_hasta:
-        tot += dias_ausentes_tot(fdesde, fhasta, *f)
-    return tot
+    """Suma los dias en SQL en vez de iterar sobre todas las filas en Python."""
+    if hasattr(ausentismos, "annotate"):
+        return sumar_dias(ausentismos, fdesde, fhasta)
+    # Compatibilidad con llamadores que pasan una lista de tuplas/namedtuples.
+    return sum(dias_ausentes_tot(fdesde, fhasta, a[0], a[1]) for a in ausentismos)
 
 
 def dias_ausentes_tot(fdesde, fhasta, fini, ffin):
@@ -900,66 +868,50 @@ def get_queryset_date_filters(fdesde, fhasta):
 
 def dias_ausentes_anio_en_curso(ausentismos, fhasta):
     finicio_anio = inicioAnio(fhasta)
-    print("finicio_anio {}".format(finicio_anio))
-    empl_dias_totales = []
-    fechas_aus_empleados = ausentismos.filter(get_queryset_date_filters(finicio_anio, fhasta)).values(empl_id=F('empleado_id'), empl_nombre=F('empleado__apellido_y_nombre'), fdesde=F('aus_fcrondesde'), fhasta=F('aus_fcronhasta'))
-    empleados_ids = set((a["empl_id"], a["empl_nombre"]) for a in fechas_aus_empleados)
-    for e_id, e_nombre in empleados_ids:
-        ausentismos_fechas = filter(lambda f: f["empl_id"] == e_id, fechas_aus_empleados)
-        tot = 0
-        for aus in ausentismos_fechas:
-            tot += dias_ausentes_tot(finicio_anio, fhasta, aus["fdesde"], aus["fhasta"])
-        empl_dias_totales.append(dict(empl_nombre=e_nombre, empl_id=e_id, dias=tot))
-    return empl_dias_totales
+    ausentismos_anio = ausentismos.filter(
+        get_queryset_date_filters(finicio_anio, fhasta)
+    )
+    # Un GROUP BY por empleado reemplaza el filtro Python O(n^2) por empleado.
+    filas = sumar_dias_por(
+        ausentismos_anio,
+        finicio_anio,
+        fhasta,
+        "empleado_id",
+        "empleado__apellido_y_nombre",
+    )
+    empleados_ids = list(
+        ausentismos_anio.values_list("empleado_id", "empleado__apellido_y_nombre").distinct()
+    )
+    nombres = dict((empl_id, nombre) for empl_id, nombre in empleados_ids)
+    dias = dict((fila["empleado_id"], int(fila["dias"] or 0)) for fila in filas)
+    return [
+        dict(empl_nombre=nombres.get(empl_id, ""), empl_id=empl_id, dias=dias.get(empl_id, 0))
+        for empl_id in nombres
+    ]
+
+
+def rango_mes(mes, anio):
+    fini = datetime.strptime("{0:>02}/{1:>02}/{2}".format(1, mes, anio), "%d/%m/%Y").date()
+    ffin = datetime.strptime(
+        "{0:>02}/{1:>02}/{2}".format(calendar.monthrange(anio, mes)[1], mes, anio),
+        "%d/%m/%Y",
+    ).date()
+    return fini, ffin
 
 
 def dias_ausentes_mes(mes, anio, ausentismos):
-    tot = 0
-    d_fmt = "{0:>02}/{1:>02}/{2}"
-    fdesde = datetime.strptime(d_fmt.format(1, mes, anio), "%d/%m/%Y").date()
-    ultimo_dia_mes = calendar.monthrange(anio, mes)[1]
-    fhasta = datetime.strptime(
-        d_fmt.format(ultimo_dia_mes, mes, anio), "%d/%m/%Y"
-    ).date()
-
-    for a in ausentismos:
-        fini = a.aus_fcrondesde
-        ffin = a.aus_fcronhasta
-
-        if fdesde >= fini:
-            fini = fdesde
-        if fhasta <= ffin:
-            ffin = fhasta
-        dif = (ffin - fini).days + 1
-
-        tot += dif
-    return tot
+    fini, ffin = rango_mes(mes, anio)
+    return sumar_dias(ausentismos, fini, ffin)
 
 
 def tot_ausentes_inc(fdesde, fhasta, ausentismos):
-    parcial, agudos, graves = 0, 0, 0
-    empl_agudos, empl_graves = 0, 0
-    tot = 0
-    for a in ausentismos:
-        fini = a.aus_fcrondesde
-        ffin = a.aus_fcronhasta
-
-        if fdesde >= fini:
-            fini = fdesde
-        if fhasta <= ffin:
-            ffin = fhasta
-        parcial = (ffin - fini).days + 1
-        tot += parcial
-        if parcial < 30:
-            agudos += parcial
-            empl_agudos += 1
-        else:
-            graves += parcial
-            empl_graves += 1
+    anotados = anotar_dias(ausentismos, fdesde, fhasta)
+    agudos = anotados.filter(dias_ausente__lt=30)
+    graves = anotados.filter(dias_ausente__gte=30)
     return {
-        "totales" : tot,
-        "tot_agudos" : agudos,
-        "tot_graves" : graves,
-        "cant_empl_agudos": empl_agudos,
-        "cant_empl_graves": empl_graves,
+        "totales": sumar_dias(ausentismos, fdesde, fhasta),
+        "tot_agudos": agudos.aggregate(total=Sum("dias_ausente"))["total"] or 0,
+        "tot_graves": graves.aggregate(total=Sum("dias_ausente"))["total"] or 0,
+        "cant_empl_agudos": agudos.count(),
+        "cant_empl_graves": graves.count(),
     }

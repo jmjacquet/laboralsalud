@@ -11,7 +11,7 @@
 	<script src="{% static 'js/scripts/scripts_inicio.js' %}" type="text/javascript"></script>
 {% endblock %}
 {% block extra_css %}
-	<link rel="stylesheet" href="{% static 'css/abms.css'%}?{% now "Ymd"%}" type="text/css" >
+	<link rel="stylesheet" href="{% static 'css/abms.css'%}?v={{ STATIC_VERSION }}" type="text/css" >
 {% endblock %}
 
 {% block principal %}	

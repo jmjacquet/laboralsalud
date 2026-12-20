@@ -76,6 +76,7 @@ var tabla = $('#ausentismos').DataTable({
                   "visible": false,
                 }],
            "paging":   true,
+            "deferRender": true,
            "lengthMenu": [[25, 50, -1], [25, 50, "Todos"]],
            "autoWidth": false,
            "order": [],

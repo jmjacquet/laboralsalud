@@ -159,6 +159,14 @@ class ausentismo(models.Model):
     class Meta:
         db_table = "ausentismo"
         ordering = ["-aus_fcrondesde", "-aus_fcronhasta", "empresa"]
+        # Los listados y los informes filtran siempre por estas columnas.
+        # Sin estos indices MariaDB recorre la tabla completa en cada request.
+        index_together = [
+            ("empresa", "baja", "aus_fcronhasta"),
+            ("baja", "aus_fcronhasta"),
+            ("aus_fcrondesde", "aus_fcronhasta"),
+            ("aus_fcontrol",),
+        ]
 
     def __unicode__(self):
         return "%s - %s (%s)" % (self.pk, self.empleado, self.get_fechas)

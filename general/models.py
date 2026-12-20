@@ -48,6 +48,10 @@ class turnos(models.Model):
     class Meta:
         db_table = "turnos"
         ordering = ["-fecha", "-hora", "estado"]
+        index_together = [
+            ("turno_empresa", "fecha"),
+            ("fecha",),
+        ]
 
     def __unicode__(self):
         return "%s - %s" % (self.fecha.strftime("%d/%m/%Y"), self.turno_empleado)

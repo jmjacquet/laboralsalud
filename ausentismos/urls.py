@@ -5,6 +5,8 @@ from .views import *
 
 urlpatterns = [
     url(r"^$", AusentismoView.as_view(), name="ausentismo_listado"),
+    url(r"^listado_datos/$", ausentismos_listado_datos, name="ausentismos_listado_datos"),
+    url(r"^listado_ids/$", ausentismos_listado_ids, name="ausentismos_listado_ids"),
     url(r"^nuevo/$", AusentismoCreateView.as_view(), name="ausentismo_nuevo"),
     url(r"^editar/(?P<id>\d+)/$", AusentismoEditView.as_view(), name="ausentismo_editar"),
     url(r"^detalles/(?P<id>\d+)/$", AusentismoVerView.as_view(), name="ausentismo_detalles"),

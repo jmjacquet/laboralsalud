@@ -6,10 +6,10 @@
 {% load humanize %}
 
 {% block extra_css %}
- 	<link rel="stylesheet" href="{% static 'css/abms.css'%}?{% now "Ymd"%}" type="text/css" >  
+	<link rel="stylesheet" href="{% static 'css/abms.css'%}?v={{ STATIC_VERSION }}" type="text/css" >
 {% endblock %}
 {% block extra_js %}        
- <script src="{% static 'js/scripts/configuracion.js'%}?{% now "Ymd"%}" type="text/javascript"></script>
+ <script src="{% static 'js/scripts/configuracion.js'%}?v={{ STATIC_VERSION }}" type="text/javascript"></script>
 {% endblock %}
 
 {% block breadcrumbs %}              

@@ -5,6 +5,7 @@ import csv
 import datetime
 import io
 import logging
+import threading
 
 from __builtin__ import unicode
 from django.conf import settings
@@ -12,7 +13,7 @@ from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.core.mail import send_mail, EmailMessage
 from django.core.mail.backends.smtp import EmailBackend
-from django.db import transaction
+from django.db import close_old_connections, connections, transaction
 from django.db.models import Q, Sum, Count, FloatField, Func
 from django.forms.models import (
     inlineformset_factory,
@@ -27,6 +28,7 @@ from django.template.loader import get_template
 from django.utils.decorators import method_decorator
 from django.utils.decorators import method_decorator
 from django.utils.functional import curry
+from django.utils.html import escape
 from django.utils import timezone
 from django.views.decorators.csrf import csrf_protect
 from django.views.decorators.http import require_POST
@@ -40,10 +42,15 @@ from django.views.generic import (
 )
 from easy_pdf.rendering import render_to_pdf_response, render_to_pdf
 
-from entidades.models import ent_empleado
+from entidades.models import ent_empleado, ent_empresa
 from general.models import configuracion
 from general.views import VariablesMixin
-from general.views import getVariablesMixin, recargar_empresas_agrupamiento
+from general.views import (
+    getVariablesMixin,
+    empresas_del_agrupamiento,
+    recargar_empresas_agrupamiento,
+)
+from laboralsalud.utilidades import TIPO_AUSENCIA_
 from modal.views import AjaxCreateView, AjaxUpdateView
 from usuarios.utilidades import tiene_permiso
 from .forms import (
@@ -67,6 +74,104 @@ logger = logging.getLogger(__name__)
 ############ AUSENTISMOS ############################
 
 
+def get_ausentismos_filtrados(request, busq=None):
+    """
+    Aplica los filtros del formulario de busqueda del listado.
+
+    La vista HTML y el endpoint JSON usan esta misma funcion para que el
+    paginado server-side respete exactamente los mismos filtros.
+    """
+    empresas = empresas_habilitadas(request)
+    form = ConsultaAusentismos(busq or None, empresas=empresas)
+
+    if form.is_valid():
+        fcontrol = form.cleaned_data["fcontrol"]
+        fdesde = form.cleaned_data["fdesde"]
+        fhasta = form.cleaned_data["fhasta"]
+        empresa = form.cleaned_data["empresa"]
+        art = form.cleaned_data["art"]
+        empleado = form.cleaned_data["empleado"]
+        aus_grupop = form.cleaned_data["aus_grupop"]
+        aus_diagn = form.cleaned_data["aus_diagn"]
+        tipo_ausentismo = form.cleaned_data["tipo_ausentismo"]
+        estado = form.cleaned_data["estado"]
+        agrupamiento = form.cleaned_data["agrupamiento"]
+
+        if agrupamiento and not empresa:
+            empresas_list = empresas_del_agrupamiento(request, agrupamiento.id)
+            q_empresas = ent_empresa.objects.filter(
+                Q(id__in=empresas_list) | Q(casa_central__id__in=empresas_list)
+            )
+            empresas_list = list(q_empresas.values_list("id", flat=True))
+        elif empresa:
+            if empresa.casa_central:
+                empresas_list = [empresa.pk]
+            else:
+                empresas_list = [
+                    e.id
+                    for e in ent_empresa.objects.filter(
+                        Q(id=empresa.id) | Q(casa_central=empresa)
+                    )
+                ]
+        else:
+            empresas_list = empresas_del_agrupamiento(request, 0)
+
+        ausentismos = ausentismo.objects.filter(empresa_id__in=empresas_list)
+
+        if int(estado) == 1:
+            ausentismos = ausentismos.filter(aus_fcronhasta__gte=hoy())
+        elif int(estado) == 2:
+            ausentismos = ausentismos.filter(aus_fcronhasta__lt=hoy())
+        elif int(estado) == 0:
+            fdesde = fdesde or ultimo_anio()
+            fhasta = fhasta or fin_de_los_tiempos()
+            ausentismos = ausentismos.filter(
+                Q(aus_fcrondesde__range=[fdesde, fhasta])
+                | Q(aus_fcronhasta__range=[fdesde, fhasta])
+                | Q(aus_fcrondesde__lt=fdesde, aus_fcronhasta__gt=fhasta)
+            )
+
+        if empleado:
+            ausentismos = ausentismos.filter(
+                Q(empleado__apellido_y_nombre__icontains=empleado)
+                | Q(empleado__nro_doc__icontains=empleado)
+            )
+        if fcontrol:
+            ausentismos = ausentismos.filter(aus_fcontrol=fcontrol)
+        if int(tipo_ausentismo) > 0:
+            if int(tipo_ausentismo) == 11:
+                ausentismos = ausentismos.filter(
+                    aus_diascaidos__lte=30, tipo_ausentismo=1
+                )
+            elif int(tipo_ausentismo) == 12:
+                ausentismos = ausentismos.filter(
+                    aus_diascaidos__gt=30, tipo_ausentismo=1
+                )
+            else:
+                ausentismos = ausentismos.filter(tipo_ausentismo=int(tipo_ausentismo))
+        if aus_grupop:
+            ausentismos = ausentismos.filter(aus_grupop__patologia__icontains=aus_grupop)
+        if aus_diagn:
+            ausentismos = ausentismos.filter(aus_diagn__diagnostico__icontains=aus_diagn)
+        if art:
+            ausentismos = ausentismos.filter(empleado__art=art)
+
+        auditado = int(form.cleaned_data.get("auditado") or 0)
+        if auditado == 1:
+            ausentismos = ausentismos.filter(auditado=True)
+        elif auditado == 2:
+            ausentismos = ausentismos.filter(auditado=False)
+    else:
+        ausentismos = ausentismo.ausentismos_activos.filter(
+            empresa_id__in=empresas, aus_fcronhasta__gte=hoy()
+        )
+
+    queryset = ausentismos.select_related(
+        "empleado", "empresa", "aus_grupop", "aus_diagn", "usuario_carga"
+    )
+    return queryset, form
+
+
 class AusentismoView(VariablesMixin, ListView):
     model = ausentismo
     template_name = "ausentismos/ausentismo_listado.html"
@@ -85,113 +190,274 @@ class AusentismoView(VariablesMixin, ListView):
             busq = self.request.POST
         elif "ausentismos" in self.request.session:
             busq = self.request.session["ausentismos"]
-        empresas = empresas_habilitadas(self.request)
-        form = ConsultaAusentismos(busq or None, empresas=empresas)
 
+        ausentismos, form = get_ausentismos_filtrados(self.request, busq)
         if form.is_valid():
-            fcontrol = form.cleaned_data["fcontrol"]
-            fdesde = form.cleaned_data["fdesde"]
-            fhasta = form.cleaned_data["fhasta"]
-            empresa = form.cleaned_data["empresa"]
-            art = form.cleaned_data["art"]
-            empleado = form.cleaned_data["empleado"]
-            aus_grupop = form.cleaned_data["aus_grupop"]
-            aus_diagn = form.cleaned_data["aus_diagn"]
-            tipo_ausentismo = form.cleaned_data["tipo_ausentismo"]
-            estado = form.cleaned_data["estado"]
-            agrupamiento = form.cleaned_data["agrupamiento"]
-            if agrupamiento and not empresa:
-                data = recargar_empresas_agrupamiento(self.request, agrupamiento.id)
-                empresas_list = [d["id"] for d in json.loads(data.content)]
-                q_empresas = ent_empresa.objects.filter(
-                    Q(id__in=empresas_list) | Q(casa_central__id__in=empresas_list)
-                )
-                empresas_list = list(q_empresas.values_list("id", flat=True))
-            elif empresa:
-                if empresa.casa_central:
-                    empresas_list = [empresa.pk]
-                else:
-                    empresas_list = [
-                        e.id
-                        for e in ent_empresa.objects.filter(
-                            Q(id=empresa.id) | Q(casa_central=empresa)
-                        )
-                    ]
-            else:
-                empresas_list = [
-                    d["id"]
-                    for d in json.loads(
-                        recargar_empresas_agrupamiento(self.request, 0).content
-                    )
-                ]
-
-            ausentismos = ausentismo.objects.filter(empresa_id__in=empresas_list)
-
-            if int(estado) == 1:
-                ausentismos = ausentismos.filter(aus_fcronhasta__gte=hoy())
-            elif int(estado) == 2:
-                ausentismos = ausentismos.filter(aus_fcronhasta__lt=hoy())
-            elif int(estado) == 0:
-                fdesde = fdesde or ultimo_anio()
-                fhasta = fhasta or fin_de_los_tiempos()
-                ausentismos = ausentismos.filter(
-                    Q(aus_fcrondesde__range=[fdesde, fhasta])
-                    | Q(aus_fcronhasta__range=[fdesde, fhasta])
-                    | Q(aus_fcrondesde__lt=fdesde, aus_fcronhasta__gt=fhasta)
-                )
-
-            if empleado:
-                ausentismos = ausentismos.filter(
-                    Q(empleado__apellido_y_nombre__icontains=empleado)
-                    | Q(empleado__nro_doc__icontains=empleado)
-                )
-
-            if fcontrol:
-                ausentismos = ausentismos.filter(aus_fcontrol=fcontrol)
-
-            if int(tipo_ausentismo) > 0:
-                if int(tipo_ausentismo) == 11:
-                    ausentismos = ausentismos.filter(
-                        aus_diascaidos__lte=30, tipo_ausentismo=1
-                    )
-                elif int(tipo_ausentismo) == 12:
-                    ausentismos = ausentismos.filter(
-                        aus_diascaidos__gt=30, tipo_ausentismo=1
-                    )
-                else:
-                    ausentismos = ausentismos.filter(
-                        tipo_ausentismo=int(tipo_ausentismo)
-                    )
-
-            if aus_grupop:
-                ausentismos = ausentismos.filter(
-                    aus_grupop__patologia__icontains=aus_grupop
-                )
-            if aus_diagn:
-                ausentismos = ausentismos.filter(
-                    aus_diagn__diagnostico__icontains=aus_diagn
-                )
-            if art:
-                ausentismos = ausentismos.filter(empleado__art=art)
-
-            auditado = int(form.cleaned_data.get("auditado") or 0)
-            if auditado == 1:
-                ausentismos = ausentismos.filter(auditado=True)
-            elif auditado == 2:
-                ausentismos = ausentismos.filter(auditado=False)
             self.request.session["ausentismos"] = self.request.POST or busq
-        else:
-            ausentismos = ausentismo.ausentismos_activos.filter(
-                empresa_id__in=empresas, aus_fcronhasta__gte=hoy()
-            )
         context["form"] = form
-        context["ausentismos"] = ausentismos.select_related(
-            "empleado", "empresa", "aus_grupop", "aus_diagn", "usuario_carga"
-        )
+        # El queryset se mantiene en el contexto por compatibilidad con otros
+        # consumidores; el template ya no lo renderiza (DataTables lo pide por AJAX).
+        context["ausentismos"] = ausentismos
         return context
 
     def post(self, *args, **kwargs):
         return self.get(*args, **kwargs)
+
+
+def _fmt_fecha(value):
+    return value.strftime("%d/%m/%Y") if value else ""
+
+
+def _truncar(value, largo=60):
+    value = "" if value is None else "%s" % value
+    return value if len(value) <= largo else value[: largo - 3] + "..."
+
+
+def _valor(value):
+    return "" if value is None else escape(value)
+
+
+def _dato_protegido(value, info_sensible):
+    if value in (None, "", "None"):
+        return ""
+    if info_sensible:
+        return escape(value)
+    return "<b>(NO DISPONIBLE)</b>"
+
+
+def fila_ausentismo_data(a, puede_abm, info_sensible):
+    """
+    Serializa una fila para DataTables server-side con el mismo HTML que
+    antes generaba el template. El tildado viaja por id, no por posicion.
+    """
+    pk = a.pk
+    empleado = a.empleado
+    empl_pk = empleado.pk if empleado else 0
+    observaciones = _valor(a.observaciones)
+    c0 = (
+        '<div class="btn-group">'
+        '<button type="button" title="%s" class="btn btn-xs color_barra" '
+        'data-toggle="dropdown" aria-haspopup="true" aria-expanded="false">'
+        '<i class="icon-settings"> </i> <span class="caret"></span></button>'
+        '<ul class="dropdown-menu">'
+        '<li><a href="%s" class="modal-detail" data-modal-head="DETALLE AUSENTISMO">'
+        '<i class="icon-screen-desktop"></i> Detalle</a></li>'
+    ) % (escape(pk), escape(reverse("ausentismo_detalles", args=[pk])))
+    if puede_abm:
+        c0 += (
+            '<li><a href="%s" title="Editar"><i class="icon-note"></i> Editar</a></li>'
+            '<li><a href="#" onClick="alerta= alertify.dialog(\'confirm\').set('
+            '{\'labels\':{ok:\'Aceptar\', cancel:\'Cancelar\'},'
+            '\'message\': \'¿DESEA ELIMINAR EL REGISTRO ACTUAL?\',transition:\'fade\','
+            '\'onok\': function(){ window.location.href = \'%s\'; },'
+            '\'oncancel\': function(){ return true;} }); alerta.setting(\'modal\', true); '
+            'alerta.setHeader(\'ELIMINAR AUSENTISMO\'); alerta.show(); return true;" >'
+            '<i class="icon-trash"></i>Eliminar</a></li>'
+            '<li><a href="%s" class="modal-create" title="Cargar Control" '
+            'data-modal-callback="reload" data-modal-head="CARGA NUEVO CONTROL" '
+            'data-modal-target="#object-%s"><i class="icon-note"></i> Cargar Control</a></li>'
+            '<li class="divider"></li>'
+        ) % (
+            escape(reverse("ausentismo_editar", args=[pk])),
+            escape(reverse("ausentismo_eliminar", args=[pk])),
+            escape(reverse("ausencias_cargar_control", args=[pk])),
+            escape(pk),
+        )
+    c0 += (
+        '<li><a href="%s" class="modal-detail" data-modal-head="HISTORIA CLINICA">'
+        '<i class="icon-screen-desktop"></i> Historia Clínica</a></li>'
+        '</ul></div>'
+    ) % escape(reverse("ausentismo_historial", args=[empl_pk]))
+    c1 = (
+        '<input type="checkbox" class="tildado" id="chk_%s" value="%s" '
+        'aria-label="chk_%s">'
+    ) % (escape(pk), escape(pk), escape(pk))
+    if a.observaciones:
+        c1 += '<i title="%s" class="icon-speech icono_seguimiento"></i>' % observaciones
+    c2 = (
+        '<span data-order="1"><i class="fa fa-check text-success" '
+        'title="Auditado"></i></span>'
+    ) if a.auditado else '<span data-order="0"></span>'
+    c7 = (
+        '<a href="%s" class="modal-detail" data-modal-head="DETALLE EMPLEADO %s" '
+        'data-modal-callback="reload"><strong>%s</strong></a>'
+    ) % (
+        escape(reverse("empleado_detalles", args=[empl_pk])),
+        _valor(empleado.legajo if empleado else ""),
+        escape(_truncar(empleado.apellido_y_nombre if empleado else "")),
+    )
+    titulo_modif = escape(
+        "Usuario Creación: %s | Última Modificación: %s" % (
+            a.usuario_carga or "",
+            _fmt_fecha(a.fecha_modif),
+        )
+    )
+    c19 = _fmt_fecha(a.fecha_auditado)
+    return {
+        "DT_RowId": "fila_%s" % pk,
+        "DT_RowClass": "danger" if a.baja else "",
+        "c0": c0,
+        "c1": c1,
+        "c2": c2,
+        "c3": _fmt_fecha(a.aus_fcrondesde),
+        "c4": _fmt_fecha(a.aus_fcronhasta),
+        "c5": _valor(a.get_dias_caidos),
+        "c6": _valor(empleado.nro_doc if empleado else ""),
+        "c7": c7,
+        "c8": _fmt_fecha(a.aus_fcontrol),
+        "c9": escape(_truncar(a.empresa)),
+        "c10": _valor(a.get_tipo_ausentismo_display()),
+        "c11": _dato_protegido(_truncar(a.aus_grupop), info_sensible),
+        "c12": _dato_protegido(_truncar(a.aus_diagn), info_sensible),
+        "c13": '<span title="%s">%s</span>' % (titulo_modif, _fmt_fecha(a.fecha_modif)),
+        "c14": _fmt_fecha(a.aus_freintegro),
+        "c15": '<span title="%s">%s</span>' % (titulo_modif, _fmt_fecha(a.fecha_creacion)),
+        "c16": _valor(a.get_art_tipo_accidente_display()),
+        "c17": _valor((a.aus_corta_certificado or "").upper()),
+        "c18": _valor(empleado.legajo if empleado else ""),
+        "c19": '<span data-order="%s">%s</span>' % (
+            escape(a.fecha_auditado.strftime("%Y%m%d%H%M") if a.fecha_auditado else ""),
+            c19,
+        ),
+        "c20": _valor(a.auditado_por),
+    }
+
+
+# Campos permitidos para el orden server-side. Se usa un whitelist para no
+# exponer columnas arbitrarias del modelo al usuario.
+SORT_FIELDS = {
+    "fcrondesde": "aus_fcrondesde",
+    "fcronhasta": "aus_fcronhasta",
+    "dias": "aus_diascaidos",
+    "documento": "empleado__nro_doc",
+    "empleado": "empleado__apellido_y_nombre",
+    "fcontrol": "aus_fcontrol",
+    "empresa": "empresa__razon_social",
+    "tipo": "tipo_ausentismo",
+    "grupop": "aus_grupop__patologia",
+    "diagn": "aus_diagn__diagnostico",
+    "modif": "fecha_modif",
+    "reintele": "aus_freintegro",
+    "creacion": "fecha_creacion",
+    "accidente": "art_tipo_accidente",
+    "legajo": "empleado__legajo",
+    "auditado": "fecha_auditado",
+}
+
+
+def get_ausentismos_datatables_qs(request, return_base=False):
+    """Queryset base del listado mas los filtros propios de DataTables."""
+    busq = request.session.get("ausentismos") if "ausentismos" in request.session else None
+    queryset, form = get_ausentismos_filtrados(request, busq)
+    base_qs = queryset
+
+    search = request.GET.get("search[value]", "").strip()
+    if search:
+        queryset = queryset.filter(
+            Q(empleado__apellido_y_nombre__icontains=search)
+            | Q(empleado__nro_doc__icontains=search)
+            | Q(empresa__razon_social__icontains=search)
+            | Q(aus_diagn__diagnostico__icontains=search)
+            | Q(aus_grupop__patologia__icontains=search)
+        )
+    # Los selects del footer filtran por el texto exacto de la celda.
+    filtros = (
+        ("f_empresa", "empresa__razon_social"),
+        ("f_tipo", "tipo_ausentismo"),
+        ("f_grupop", "aus_grupop__patologia"),
+        ("f_diagn", "aus_diagn__diagnostico"),
+    )
+    for param, field in filtros:
+        valor = request.GET.get(param, "").strip()
+        if valor:
+            if param == "f_tipo":
+                queryset = queryset.filter(**{field: valor})
+            else:
+                queryset = queryset.filter(**{"%s__icontains" % field: valor})
+
+    campo = SORT_FIELDS.get(request.GET.get("sort_field", ""))
+    if campo:
+        direccion = request.GET.get("sort_dir", "asc")
+        queryset = queryset.order_by(campo if direccion == "asc" else "-%s" % campo, "pk")
+    if return_base:
+        return queryset, base_qs
+    return queryset
+
+
+def opciones_filtros_listado(base_qs):
+    """Valores de los selects del footer, calculados en SQL sobre el filtro actual."""
+    tipos = dict(TIPO_AUSENCIA_)
+    tipo_valores = sorted(
+        set(
+            valor
+            for valor in base_qs.values_list("tipo_ausentismo", flat=True).distinct()
+            if valor is not None
+        )
+    )
+    return {
+        "empresa": sorted(
+            set(valor for valor in base_qs.values_list(
+                "empresa__razon_social", flat=True).distinct() if valor)
+        ),
+        "tipo": [
+            [valor, "%s" % tipos.get(valor, valor)]
+            for valor in tipo_valores if valor is not None
+        ],
+        "grupop": sorted(
+            set(_truncar(valor) for valor in base_qs.values_list(
+                "aus_grupop__patologia", flat=True).distinct() if valor)
+        ),
+        "diagn": sorted(
+            set(_truncar(valor) for valor in base_qs.values_list(
+                "aus_diagn__diagnostico", flat=True).distinct() if valor)
+        ),
+    }
+
+
+@login_required
+def ausentismos_listado_datos(request):
+    """Endpoint JSON paginado usado por el DataTable del listado."""
+    if not tiene_permiso(request, "aus_pantalla"):
+        return JsonResponse({"data": [], "recordsTotal": 0, "recordsFiltered": 0})
+
+    queryset, base_qs = get_ausentismos_datatables_qs(request, return_base=True)
+    records_total = base_qs.count()
+    records_filtered = queryset.count()
+
+    start = max(0, int(request.GET.get("start", 0) or 0))
+    length = int(request.GET.get("length", 20) or 20)
+    # length = -1 significa "Todos" (sin techo de filas).
+    page = queryset[start:] if length < 0 else queryset[start:start + length]
+
+    contexto = getVariablesMixin(request)
+    permisos = contexto.get("permisos_grupo", [])
+    info_sensible = contexto.get("info_sensible", False)
+    puede_audit = "aus_auditado" in permisos
+    puede_abm = "aus_abm" in permisos
+    filas = []
+    for ausencia in page:
+        fila = fila_ausentismo_data(ausencia, puede_abm, info_sensible)
+        if not puede_audit:
+            for key in ("c2", "c19", "c20"):
+                fila.pop(key, None)
+        filas.append(fila)
+
+    return JsonResponse({
+        "draw": int(request.GET.get("draw", 0) or 0),
+        "recordsTotal": records_total,
+        "recordsFiltered": records_filtered,
+        "data": filas,
+        "opciones": opciones_filtros_listado(base_qs),
+    })
+
+
+@login_required
+def ausentismos_listado_ids(request):
+    """Ids de todos los ausentismos del filtro actual, para 'Seleccionar todas'."""
+    if not tiene_permiso(request, "aus_pantalla"):
+        return JsonResponse({"ids": []})
+    queryset = get_ausentismos_datatables_qs(request)
+    return JsonResponse({"ids": list(queryset.values_list("id", flat=True))})
 
 
 class ControlesDetalleFormSet(BaseInlineFormSet):
@@ -204,8 +470,9 @@ ControlDetalleFormSet = inlineformset_factory(
     form=ControlesDetalleForm,
     formset=ControlesDetalleFormSet,
     can_delete=True,
-    extra=0,
-    min_num=100,
+    extra=1,
+    min_num=0,
+    validate_min=False,
 )
 
 
@@ -952,6 +1219,30 @@ def ausencias_importar(request):
 # ************* EMAIL **************
 
 
+def _enviar_informe_en_thread(request, ausencias, fecha, asunto, destinatarios, observaciones):
+    """El PDF y el SMTP corren fuera del request HTTP."""
+    try:
+        close_old_connections()
+        mandarEmail(request, ausencias, fecha, asunto, destinatarios, observaciones)
+        logger.info("Informe enviado a %s", destinatarios)
+    except Exception as e:
+        logger.error(
+            "Error enviando informe en background: %s" % str(e), exc_info=True
+        )
+    finally:
+        connections.close_all()
+
+
+def enviar_informe_async(request, ausencias, fecha, asunto, destinatarios, observaciones):
+    thread = threading.Thread(
+        target=_enviar_informe_en_thread,
+        args=(request, ausencias, fecha, asunto, destinatarios, observaciones),
+    )
+    thread.daemon = True
+    thread.start()
+    return thread
+
+
 @login_required
 def mandarEmail(request, ausencias, fecha, asunto, destinatarios, observaciones):
     mail_destino = [str(d).strip() for d in destinatarios.split(",")]
@@ -1139,22 +1430,15 @@ def generarInforme(request):
                     json.dumps(response, default=default),
                     content_type="application/json",
                 )
-            # blah blah blah
-            try:
-                if mandarEmail(
-                    request, ausencias, fecha, asunto, destinatarios, observaciones
-                ):
-                    response = {
-                        "cant": cant,
-                        "message": "¡El Informe fué generado/enviado con éxito!.",
-                    }  # for ok
-            except Exception as e:
-                logger.error("Error sending Email: " + str(e), exc_info=True)
-                response = {
-                    "cant": 0,
-                    "message": "El informe no pudo ser enviado! %s"
-                    % str(e),
-                }
+            # El PDF y el envio SMTP se hacen en un thread: la respuesta no
+            # espera a que el servidor de correo responda.
+            enviar_informe_async(
+                request, ausencias, fecha, asunto, destinatarios, observaciones
+            )
+            response = {
+                "cant": cant,
+                "message": "¡El informe está siendo enviado! Recibirá el email cuando finalice.",
+            }
 
         else:
             errores = ""
@@ -1212,22 +1496,13 @@ def generarInformeIndividual(request, id):
                     json.dumps(response, default=default),
                     content_type="application/json",
                 )
-            # blah blah blah
-            try:
-                if mandarEmail(
-                    request, ausencias, fecha, asunto, destinatarios, observaciones
-                ):
-                    response = {
-                        "cant": cant,
-                        "message": "¡El Informe fué generado/enviado con éxito!.",
-                    }  # for ok
-            except Exception as e:
-                print(str(e))
-                response = {
-                    "cant": 0,
-                    "message": "El informe no pudo ser enviado! (verifique la dirección de correo del destinatario) %s"
-                    % str(e),
-                }
+            enviar_informe_async(
+                request, ausencias, fecha, asunto, destinatarios, observaciones
+            )
+            response = {
+                "cant": cant,
+                "message": "¡El informe está siendo enviado! Recibirá el email cuando finalice.",
+            }
 
         else:
             errores = ""

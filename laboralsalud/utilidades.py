@@ -283,11 +283,13 @@ import re
 
 
 def mobile(request):
-    MOBILE_AGENT_RE = re.compile(r".*(iphone|mobile|androidtouch)", re.IGNORECASE)
-    if MOBILE_AGENT_RE.match(request.META["HTTP_USER_AGENT"]):
-        return True
-    else:
-        return False
+    cache = request_cache(request)
+    if "mobile" not in cache:
+        MOBILE_AGENT_RE = re.compile(r".*(iphone|mobile|androidtouch)", re.IGNORECASE)
+        cache["mobile"] = bool(
+            MOBILE_AGENT_RE.match(request.META.get("HTTP_USER_AGENT", ""))
+        )
+    return cache["mobile"]
 
 
 def ultimoNroId(tabla):
@@ -322,24 +324,46 @@ def validar_cuit(cuit):
     return aux == int(cuit[10])
 
 
+def request_cache(request):
+    """
+    Almacena los objetos compartidos por todas las vistas de una misma request.
+
+    Antes, cada llamada a usuario_actual / empresa_actual / ver_permisos
+    volvia a consultar la base de datos. Las vistas y los permisos consultan
+    estos datos varias veces por request, por eso se guardan aca.
+    """
+    cache = getattr(request, "_laboralsalud_cache", None)
+    if cache is None:
+        cache = {}
+        request._laboralsalud_cache = cache
+    return cache
+
+
 def usuario_actual(request):
-    return request.user.userprofile.id_usuario
+    cache = request_cache(request)
+    if "usuario" not in cache:
+        cache["usuario"] = request.user.userprofile.id_usuario
+    return cache["usuario"]
 
 
 def esAdmin(request):
-    return request.user.userprofile.id_usuario.tipoUsr == 0
+    return usuario_actual(request).tipoUsr == 0
 
 
 from entidades.models import ent_empresa
 
 
 def empresa_actual(request):
+    cache = request_cache(request)
+    if "empresa" in cache:
+        return cache["empresa"]
     empresa = None
     try:
         if "empresa" in request.session:
             empresa = ent_empresa.objects.get(pk=int(request.session["empresa"]))
     except:
         pass
+    cache["empresa"] = empresa
     return empresa
 
 
@@ -358,16 +382,21 @@ def empresa_y_sucursales(id_empresa):
 
 # Incluye la empresa del usuario + la empresa 1 universal
 def empresas_habilitadas(request):
-    usu = usuario_actual(request)
-    # Si es Admin puedo ver todas las empresas
-    if usu.tipoUsr == 0:
-        lista = list(
-            ent_empresa.objects.filter(baja=False).values_list("id", flat=True)
-        )
-    else:
-        # Sólo trae las empresas y sucursales permitidas al usuario
-        lista = usu.empresas.values_list("id", flat=True).distinct()
-    return lista
+    cache = request_cache(request)
+    if "empresas_habilitadas" not in cache:
+        usu = usuario_actual(request)
+        # Si es Admin puedo ver todas las empresas
+        if usu.tipoUsr == 0:
+            lista = list(
+                ent_empresa.objects.filter(baja=False).values_list("id", flat=True)
+            )
+        else:
+            # Sólo trae las empresas y sucursales permitidas al usuario
+            lista = list(
+                usu.empresas.values_list("id", flat=True).distinct()
+            )
+        cache["empresas_habilitadas"] = lista
+    return cache["empresas_habilitadas"]
 
 
 import json

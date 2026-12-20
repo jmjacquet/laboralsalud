@@ -11,6 +11,19 @@ DB_HOST = config('DB_HOST', default="")
 DB_PORT = config('DB_PORT', default='3306')
 DB_NAME = config('DB_NAME', default='lbls')
 
+# En produccion los templates no cambian dentro del mismo proceso: se
+# parsean una sola vez en vez de leerse del disco en cada request.
+TEMPLATES[0]["APP_DIRS"] = False
+TEMPLATES[0]["OPTIONS"]["loaders"] = [
+    (
+        "django.template.loaders.cached.Loader",
+        [
+            "django.template.loaders.filesystem.Loader",
+            "django.template.loaders.app_directories.Loader",
+        ],
+    ),
+]
+
 # Use environment variables for paths, fallback to defaults
 STATIC_ROOT = config('STATIC_ROOT', default=os.path.join(SITE_ROOT, 'static'))
 MEDIA_ROOT = config('MEDIA_ROOT', default=os.path.join(SITE_ROOT, 'media'))

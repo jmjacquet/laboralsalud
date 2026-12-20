@@ -67,7 +67,9 @@
     </div>
   {% endif %}
   
-  <table width="100%" id="ausentismos" style="display:none;" class="table table-striped compact table-hover table-no-bordered tabla_nueva text-nowrap">
+  <table width="100%" id="ausentismos" style="display:none;" class="table table-striped compact table-hover table-no-bordered tabla_nueva text-nowrap"
+         data-audit="{% if 'aus_auditado' in permisos_grupo %}1{% else %}0{% endif %}"
+         data-abm="{% if 'aus_abm' in permisos_grupo %}1{% else %}0{% endif %}">
     <thead >
       <tr>
         <th class="no-sort text-center" data-priority="1">#</th>
@@ -81,10 +83,10 @@
         <th class="imprimir" data-priority="5">Documento</th>
         <th class="imprimir" data-priority="6">Apellido y Nombre</th>
         <th class="imprimir" data-priority="7">F.Próx.Control</th>
-        <th class="imprimir filtro-select" data-priority="8">Empresa</th>
-        <th class="imprimir filtro-select" data-priority="9">Tipo Ausentismo</th>
-        <th class="imprimir filtro-select" data-priority="11">Grupo Patologico</th>
-        <th class="imprimir filtro-select" data-priority="10">Diagnóstico</th>
+        <th class="imprimir filtro-select" data-priority="8" data-filtro="empresa">Empresa</th>
+        <th class="imprimir filtro-select" data-priority="9" data-filtro="tipo">Tipo Ausentismo</th>
+        <th class="imprimir filtro-select" data-priority="11" data-filtro="grupop">Grupo Patologico</th>
+        <th class="imprimir filtro-select" data-priority="10" data-filtro="diagn">Diagnóstico</th>
         <th class="imprimir" data-priority="6">F.Modif.</th>
         <th class="imprimir" data-priority="6">F.Reintegro</th>
         <th class="imprimir" data-priority="6">F.Carga</th>
@@ -98,66 +100,7 @@
       </tr>
     </thead>
     <tbody>
-      {% for a in ausentismos %}
-        <tr
-          {% if a.baja %}
-            class='danger'
-          {% endif %}>
-          
-          <td>
-            <div class="btn-group">
-              <button type="button" title="{{ a.pk|safe}}" class="btn btn-xs color_barra" data-toggle="dropdown" aria-haspopup="true" aria-expanded="false">
-              <i class="icon-settings"> </i> <span class="caret"></span>
-              </button>
-              <ul class="dropdown-menu">
-                <li><a href="{% url 'ausentismo_detalles' id=a.pk %}" class="modal-detail" data-modal-head="DETALLE AUSENTISMO">
-                <i class=" icon-screen-desktop"></i> Detalle</a></li>
-                {% if 'aus_abm' in permisos_grupo %}
-                  <li>
-                    <a href="{% url 'ausentismo_editar' id=a.pk %}"  title="Editar"><i class="icon-note"></i> Editar</a>
-                  </li>
-                  <li>  
-                    <a href="#"onClick="alerta= alertify.dialog('confirm').set({'labels':{ok:'Aceptar', cancel:'Cancelar'},'message': '¿DESEA ELIMINAR EL REGISTRO ACTUAL?',transition:'fade','onok': function(){ window.location.href = '{% url 'ausentismo_eliminar' id=a.pk  %}'; },'oncancel': function(){ return true;} }); alerta.setting('modal', true); alerta.setHeader('ELIMINAR AUSENTISMO'); alerta.show(); return true;" ><i class="icon-trash"></i></i>Eliminar</a>
-                  </li>
-             
-                <li class="divider"></li>
-                <li> <a href="{% url 'ausencias_cargar_control' id=a.pk %}"  class="modal-create " title="Cargar Control" data-modal-callback="reload" data-modal-head="CARGA NUEVO CONTROL"data-modal-target="#object-{{ a.pk }}"><i class="icon-note"></i> Cargar Control</a></li>
-               <li class="divider"></li>
-              {% endif %}
-              <li><a href="{% url 'ausentismo_historial' id=a.empleado.pk %}" class="modal-detail" data-modal-head="HISTORIA CLINICA">
-              <i class=" icon-screen-desktop"></i> Historia Clínica</a></li>
-            </ul>
-          </div>
-        </td>
-        <td class="text-center">
-          <input type="checkbox" class="tildado" id="chk_{{forloop.counter0}}" value="{{ a.pk|safe }}" aria-label="chk_{{forloop.counter0}}">
-          {% if a.observaciones %}  <i title="{{a.observaciones}}" class="icon-speech icono_seguimiento"></i> {% endif %}
-        </td>
-        {% if 'aus_auditado' in permisos_grupo %}
-        <td class="text-center" data-order="{% if a.auditado %}1{% else %}0{% endif %}">{% if a.auditado %}<i class="fa fa-check text-success" title="Auditado"></i>{% endif %}</td>
-        {% endif %}
-        <td>{{ a.get_fcrondesde|date:'d/m/Y' }}</td>
-        <td>{{ a.get_fcronhasta|date:'d/m/Y' }}</td>
-        <td>{{ a.get_dias_caidos|default_if_none:'' }}</td>
-        <td>{{ a.empleado.nro_doc|default_if_none:'' }}</td>
-        <td title="{{ a.empleado.apellido_y_nombre|default_if_none:''}}"><a href="{% url 'empleado_detalles' id=a.empleado.id %}"  class="modal-detail" data-modal-head="DETALLE EMPLEADO {{a.empleado.legajo}}" data-modal-callback="reload"><strong>{{ a.empleado.apellido_y_nombre|default_if_none:''|truncatechars:60 }}</strong></a></td>
-        <td>{{ a.aus_fcontrol|date:'d/m/Y' }}</td>
-        <td title="{{ a.empresa|default_if_none:''}}">{{ a.empresa|default_if_none:''|truncatechars:60 }}</td>
-        <td>{{ a.get_tipo_ausentismo_display|default_if_none:'' }}</td>
-        <td title="{{ a.aus_grupop|default_if_none:''}}">{{ a.aus_grupop|proteger_dato:info_sensible|default_if_none:''|truncatechars:60 }}</td>
-        <td title="{{ a.aus_diagn|default_if_none:''}}">{{ a.aus_diagn|proteger_dato:info_sensible|default_if_none:''|truncatechars:60 }}</td>
-        <td title="Usuario Creación: {{a.usuario_carga|default_if_none:''}} | Última Modificación: {{a.fecha_modif|date:'d/m/Y'}}">{{ a.fecha_modif|date:'d/m/Y' }}</td>
-        <td>{{ a.aus_freintegro|date:'d/m/Y' }}</td>
-        <td title="Usuario Creación: {{a.usuario_carga|default_if_none:''}} | Última Modificación: {{a.fecha_modif|date:'d/m/Y'}}">{{ a.fecha_creacion|date:'d/m/Y' }}</td>
-        <td >{{ a.get_art_tipo_accidente_display|default_if_none:'' }}</td>
-        <td >{{ a.aus_corta_certificado|default_if_none:''|upper }}</td>
-        <td>{{ a.empleado.legajo|default_if_none:'' }}</td>
-        {% if 'aus_auditado' in permisos_grupo %}
-        <td data-order="{{ a.fecha_auditado|date:'YmdHi' }}">{{ a.fecha_auditado|date:'d/m/Y H:i' }}</td>
-        <td>{{ a.auditado_por|default_if_none:'' }}</td>
-        {% endif %}
-      </tr>
-    {% endfor %}
+      {# Las filas las carga DataTables por AJAX (server-side). #}
     </tbody>
     <tfoot>
     <tr>
@@ -194,5 +137,5 @@
 <div id="popup" class="modal fade modal-modal" role="dialog"  data-backdrop="static"  data-keyboard="false"></div>
 {% endblock principal %}
 {% block scripts_js %}
-    <script src="{% static 'js/scripts/ausentismos_listado.js'%}?{% now "Ymd"%}" type="text/javascript"></script>
+    <script src="{% static 'js/scripts/ausentismos_listado.js'%}?v={{ STATIC_VERSION }}" type="text/javascript"></script>
 {% endblock scripts_js %}

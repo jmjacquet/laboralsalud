@@ -6,13 +6,32 @@
 <fieldset>
     <div class="row cerca">
         <div class="col-sm-12" style="width: 100%; height: 400px; overflow-y: scroll;">
-            <div class='form-detalles'>
-                    {{ controles_detalle.management_form }}
-                    {{ controles_detalle.non_form_errors  }}
-                    {% for form2 in controles_detalle.forms %}
-                        {% include "ausentismos/formsets/formset_controles.html" with form=form2  %}
-                    {% endfor %}
+            <button type="button" class="btn btn-xs btn-primary" id="agregar-control">
+                <i class="icon-plus"></i> Agregar control
+            </button>
+            <div class='form-detalles' id="controles-detalle">
+                {{ controles_detalle.management_form }}
+                {{ controles_detalle.non_form_errors  }}
+                {% for form2 in controles_detalle.forms %}
+                    {% include "ausentismos/formsets/formset_controles.html" with form=form2  %}
+                {% endfor %}
             </div>
         </div>
     </div>
 </fieldset>
+<div id="controles-empty-form" style="display:none;">
+    {% with form=controles_detalle.empty_form %}
+        {% include "ausentismos/formsets/formset_controles.html" %}
+    {% endwith %}
+</div>
+<script type="text/javascript">
+$(document).ready(function () {
+    var total = $('#id_formDetalle-TOTAL_FORMS');
+    $('#agregar-control').on('click', function () {
+        var indice = parseInt(total.val(), 10) || 0;
+        var html = $('#controles-empty-form').html().replace(/__prefix__/g, indice);
+        $('#controles-detalle').append(html);
+        total.val(indice + 1);
+    });
+});
+</script>
