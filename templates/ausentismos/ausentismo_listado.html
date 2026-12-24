@@ -81,6 +81,7 @@
         <th class="imprimir" data-priority="5">Documento</th>
         <th class="imprimir" data-priority="6">Apellido y Nombre</th>
         <th class="imprimir" data-priority="7">F.Próx.Control</th>
+        <th class="imprimir" data-priority="7">Tipo Próx.Control</th>
         <th class="imprimir filtro-select" data-priority="8">Empresa</th>
         <th class="imprimir filtro-select" data-priority="9">Tipo Ausentismo</th>
         <th class="imprimir filtro-select" data-priority="11">Grupo Patologico</th>
@@ -142,6 +143,7 @@
         <td>{{ a.empleado.nro_doc|default_if_none:'' }}</td>
         <td title="{{ a.empleado.apellido_y_nombre|default_if_none:''}}"><a href="{% url 'empleado_detalles' id=a.empleado.id %}"  class="modal-detail" data-modal-head="DETALLE EMPLEADO {{a.empleado.legajo}}" data-modal-callback="reload"><strong>{{ a.empleado.apellido_y_nombre|default_if_none:''|truncatechars:60 }}</strong></a></td>
         <td>{{ a.aus_fcontrol|date:'d/m/Y' }}</td>
+        <td>{% if a.aus_tipo_proxcontrol %}{{ a.get_aus_tipo_proxcontrol_display|default_if_none:'' }}{% endif %}</td>
         <td title="{{ a.empresa|default_if_none:''}}">{{ a.empresa|default_if_none:''|truncatechars:60 }}</td>
         <td>{{ a.get_tipo_ausentismo_display|default_if_none:'' }}</td>
         <td title="{{ a.aus_grupop|default_if_none:''}}">{{ a.aus_grupop|proteger_dato:info_sensible|default_if_none:''|truncatechars:60 }}</td>
@@ -166,6 +168,7 @@
       {% if 'aus_auditado' in permisos_grupo %}
       <th></th>
       {% endif %}
+      <th></th>
       <th></th>
       <th></th>
       <th></th>

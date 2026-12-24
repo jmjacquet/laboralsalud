@@ -8,6 +8,10 @@ DEBUG = config('DEBUG', default="True")
 DB_USER = config('DB_USER', default="")
 DB_PASS = config('DB_PASS', default="")
 DB_HOST = config('DB_HOST', default="")
+# mariadb_shared solo resuelve dentro de la red de Docker. Al correr el
+# proyecto desde el host, usar el puerto 3306 publicado por el contenedor.
+if DB_HOST == 'mariadb_shared' and not os.path.exists('/.dockerenv'):
+    DB_HOST = '127.0.0.1'
 DB_PORT = config('DB_PORT', default='3306')
 DB_NAME = config('DB_NAME', default='lbls')
 
