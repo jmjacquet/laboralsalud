@@ -10,7 +10,8 @@
   <thead >
       <tr>
           <th class="no-sort text-center" data-priority="1"></th>
-          <th class="imprimir" data-priority="2">F.Próx.Control</th>          
+          <th class="imprimir" data-priority="2">F.Próx.Control</th>
+          <th class="imprimir filtro-select" data-priority="6">Tipo Próx.Control</th>
           <th class="imprimir" data-priority="8">F.Desde</th>
           <th class="imprimir" data-priority="9">F.Hasta</th>
           <th class="imprimir" width="50" data-priority="7">DíasC.</th>
@@ -18,7 +19,6 @@
           <th class="imprimir" data-priority="3">Documento</th>       
           <th class="imprimir" width="100" data-priority="5">Empresa</th>
           <th class="imprimir" data-priority="6">Tipo Ausentismo</th>
-          <th class="imprimir filtro-select" data-priority="6">Tipo Próx.Control</th>
           <th class="imprimir" width="100" data-priority="10">Patología</th>
           <th class="imprimir" width="100" data-priority="11">Diagnóstico</th>
       </tr>
@@ -46,7 +46,8 @@
               </ul>
             </div>
           </td>
-          <td>{{ a.get_proxcontrol|date:'d/m/Y' }}</td>          
+          <td>{{ a.get_proxcontrol|date:'d/m/Y' }}</td>
+          <td>{% if a.aus_tipo_proxcontrol %}{{ a.get_aus_tipo_proxcontrol_display|default_if_none:'' }}{% endif %}</td>
           <td>{{ a.get_fcrondesde|date:'d/m/Y' }}</td>               
           <td>{{ a.get_fcronhasta|date:'d/m/Y' }}</td>
           <td>{{ a.get_dias_caidos|default_if_none:'' }}</td>          
@@ -54,7 +55,6 @@
           <td>{{ a.empleado.nro_doc|default_if_none:'' }}</td>
           <td title="{{ a.empleado.empresa|default_if_none:''}}">{{ a.empleado.empresa|default_if_none:''|truncatechars:60 }}</td>
           <td>{{ a.get_tipo_ausentismo_display|default_if_none:'' }}</td>                                   
-          <td>{% if a.aus_tipo_proxcontrol %}{{ a.get_aus_tipo_proxcontrol_display|default_if_none:'' }}{% endif %}</td>
           <td title="{{ a.aus_grupop|proteger_dato:info_sensible|default_if_none:''}}">{{ a.aus_grupop|proteger_dato:info_sensible|default_if_none:''|truncatechars:60 }}</td>
           <td title="{{ a.aus_diagn|proteger_dato:info_sensible|default_if_none:''}}">{{ a.aus_diagn|proteger_dato:info_sensible|default_if_none:''|truncatechars:60 }}</td>
       </tr>
@@ -124,7 +124,7 @@ var tabla = $('#fcontrol').DataTable({
                   "orderable": false,
                 },
                 {
-                  "targets"  : 9,
+                  "targets"  : 2,
                   "type": "string",
                 }],          
            "paging":   true,

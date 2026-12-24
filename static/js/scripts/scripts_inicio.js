@@ -21,7 +21,28 @@ $.fn.datepicker.dates['es'] = {
     $('.datepicker').each(function(){
         $(this).datepicker();
     });
-    
+
+    var tabInicioGuardado = null;
+    try {
+        tabInicioGuardado = sessionStorage.getItem('inicioTabActivo');
+    } catch (e) {}
+
+    if (tabInicioGuardado) {
+        var $tabInicio = $('#tabs a[data-toggle="tab"]').filter(function() {
+            return $(this).attr('href') === tabInicioGuardado;
+        });
+        if ($tabInicio.length) {
+            $tabInicio.tab('show');
+        }
+    }
+
+    $('#tabs a[data-toggle="tab"]').on('shown.bs.tab', function(e) {
+        var tabHref = $(e.target).attr('href');
+        try {
+            sessionStorage.setItem('inicioTabActivo', tabHref);
+        } catch (err) {}
+    });
+
    $("#cargando").hide();
 
 
