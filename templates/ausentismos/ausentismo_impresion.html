@@ -72,7 +72,8 @@
         
         <tr>
           <td width="20%" class="tabla_footer borde_izq borde_abajo borde_arriba borde_der">¿Asistió a Control?</td><td width="8%" class="dato borde_abajo borde_arriba borde_der borde_izq texto_cen" id="empr_fingreso">{{a.aus_control|default_if_none:'N'}}</td>
-          <td width="20%" class="tabla_footer borde_abajo borde_arriba borde_der borde_izq">Fecha Próx.Control</td><td colspan="3" class="borde_abajo borde_arriba borde_der borde_izq" id="antig_empresa">{{a.get_proxcontrol|date:'d/m/Y'}}</td>
+          <td width="20%" class="tabla_footer borde_abajo borde_arriba borde_der borde_izq">Fecha Próx.Control</td><td width="20%" class="borde_abajo borde_arriba borde_der borde_izq" id="antig_empresa">{{a.get_proxcontrol|date:'d/m/Y'}}</td>
+          <td width="20%" class="tabla_footer borde_abajo borde_arriba borde_der borde_izq">Tipo Próx.Control</td><td width="12%" class="borde_abajo borde_arriba borde_der borde_izq">{% if a.aus_tipo_proxcontrol %}{{a.get_aus_tipo_proxcontrol_display|default_if_none:''|upper}}{% endif %}</td>
         </tr>
         <tr>
           <td width="20%" class="tabla_footer borde_izq borde_abajo borde_arriba borde_der">¿Presenta Certificado?</td><td width="8%" class="dato borde_abajo borde_arriba borde_der borde_izq texto_cen" id="empr_fingreso">{{a.aus_certificado|default_if_none:'N'}}</td>
@@ -85,7 +86,10 @@
           <td width="20%" class="tabla_footer borde_izq borde_abajo borde_arriba borde_der">Tipo Accidente/Enferm.</td><td id="empr_fingreso" colspan="3" class="dato borde_abajo borde_arriba borde_der borde_izq">{{a.get_art_tipo_accidente_display|default_if_none:'N'|upper}}</td>
           <td width="20%" class="borde_abajo borde_arriba borde_der borde_izq tabla_footer">Fecha Accidente</td><td width="15%" class="borde_abajo borde_arriba borde_der borde_izq" id="antig_empresa">{{a.art_faccidente|date:'d/m/Y'}}</td>
         </tr>
-        
+        <tr>
+          <td width="20%" class="tabla_footer borde_izq borde_abajo borde_arriba borde_der">Fecha Próx.Control</td><td width="8%" class="dato borde_abajo borde_arriba borde_der borde_izq texto_cen" id="antig_empresa">{{a.get_proxcontrol|date:'d/m/Y'}}</td>
+          <td width="20%" class="tabla_footer borde_abajo borde_arriba borde_der borde_izq">Tipo Próx.Control</td><td colspan="3" class="dato borde_abajo borde_arriba borde_der borde_izq">{% if a.aus_tipo_proxcontrol %}{{a.get_aus_tipo_proxcontrol_display|default_if_none:''|upper}}{% endif %}</td>
+        </tr>
       {% endif %}
       <tr>
         <td width="20%" class="tabla_footer borde_izq borde_abajo borde_arriba borde_der">Nº Denuncia</td>

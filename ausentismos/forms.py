@@ -143,6 +143,11 @@ class AusentismoForm(forms.ModelForm):
         required=False,
         widget=forms.DateInput(attrs={"class": "datepicker"}),
     )
+    aus_tipo_proxcontrol = forms.ChoiceField(
+        label="Tipo Próx.Control",
+        choices=TIPO_CONTROL,
+        required=False,
+    )
     aus_fcrondesde = forms.DateField(
         label="Fecha Desde",
         required=False,
@@ -255,11 +260,23 @@ class AusentismoForm(forms.ModelForm):
         aus_fcrondesde = self.cleaned_data.get("aus_fcrondesde")
         aus_fcronhasta = self.cleaned_data.get("aus_fcronhasta")
         aus_diascaidos = self.cleaned_data.get("aus_diascaidos")
+        aus_fcontrol = self.cleaned_data.get("aus_fcontrol")
+        aus_tipo_proxcontrol = self.cleaned_data.get("aus_tipo_proxcontrol")
 
         if not aus_fcrondesde:
             self.add_error("aus_fcrondesde", u"¡Debe cargar una Fecha!")
         if not aus_fcronhasta:
             self.add_error("aus_fcronhasta", u"¡Debe cargar una Fecha!")
+        if aus_fcontrol and not aus_tipo_proxcontrol:
+            self.add_error(
+                "aus_tipo_proxcontrol",
+                "Debe seleccionar el Tipo Próx.Control cuando carga una Fecha Próx.Control.",
+            )
+        if aus_tipo_proxcontrol and not aus_fcontrol:
+            self.add_error(
+                "aus_fcontrol",
+                "Debe cargar Fecha Próx.Control cuando selecciona un Tipo Próx.Control.",
+            )
         # Si es un control no exijo los dias caidos ni control de fechas
         if int(tipo_ausentismo) == 8:
             self.cleaned_data["aus_diascaidos"] = 0

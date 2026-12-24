@@ -23,4 +23,6 @@ $.fn.datepicker.dates['es'] = {
     });
     
    $("#cargando").hide();
+
+
 });

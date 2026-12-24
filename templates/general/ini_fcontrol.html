@@ -18,7 +18,7 @@
           <th class="imprimir" data-priority="3">Documento</th>       
           <th class="imprimir" width="100" data-priority="5">Empresa</th>
           <th class="imprimir" data-priority="6">Tipo Ausentismo</th>
-          <th class="imprimir" data-priority="6">Tipo Control</th>
+          <th class="imprimir filtro-select" data-priority="6">Tipo Próx.Control</th>
           <th class="imprimir" width="100" data-priority="10">Patología</th>
           <th class="imprimir" width="100" data-priority="11">Diagnóstico</th>
       </tr>
@@ -54,7 +54,7 @@
           <td>{{ a.empleado.nro_doc|default_if_none:'' }}</td>
           <td title="{{ a.empleado.empresa|default_if_none:''}}">{{ a.empleado.empresa|default_if_none:''|truncatechars:60 }}</td>
           <td>{{ a.get_tipo_ausentismo_display|default_if_none:'' }}</td>                                   
-          <td>{{ a.get_tipo_control_display|default_if_none:'' }}</td>
+          <td>{% if a.aus_tipo_proxcontrol %}{{ a.get_aus_tipo_proxcontrol_display|default_if_none:'' }}{% endif %}</td>
           <td title="{{ a.aus_grupop|proteger_dato:info_sensible|default_if_none:''}}">{{ a.aus_grupop|proteger_dato:info_sensible|default_if_none:''|truncatechars:60 }}</td>
           <td title="{{ a.aus_diagn|proteger_dato:info_sensible|default_if_none:''}}">{{ a.aus_diagn|proteger_dato:info_sensible|default_if_none:''|truncatechars:60 }}</td>
       </tr>
@@ -122,6 +122,10 @@ var tabla = $('#fcontrol').DataTable({
          "columnDefs": [ {
                   "targets"  : 'no-sort',
                   "orderable": false,
+                },
+                {
+                  "targets"  : 9,
+                  "type": "string",
                 }],          
            "paging":   true,
            "lengthMenu": [[25, 50, -1], [25, 50, "Todos"]],
@@ -134,12 +138,83 @@ var tabla = $('#fcontrol').DataTable({
               footer: false
               },
             responsive: false,            
-            dom: "f<'row'<'col-sm-12'tr>>"+"<'row'<'col-sm-3'l><'col-sm-9'ip>>",
+            dom: "Bf<'row'<'col-sm-12'tr>>"+"<'row'<'col-sm-3'l><'col-sm-9'ip>>",
+            buttons: [
+                {
+                    extend:    'copyHtml5',
+                    text:      '<i class="fa fa-files-o"></i>',
+                    titleAttr: 'Copiar',
+                    exportOptions: { columns: '.imprimir' },
+                    className: 'btnToolbar',
+                },
+                {
+                    extend:    'excel',
+                    text:      '<i class="fa fa-file-excel-o"></i>',
+                    titleAttr: 'Excel',
+                    filename: 'CONTROLES_PROGRAMADOS',
+                    exportOptions: { columns: '.imprimir' },
+                    className: 'btnToolbar',
+                },
+                {
+                    extend:    'pdfHtml5',
+                    text:      '<i class="fa fa-file-pdf-o"></i>',
+                    titleAttr: 'PDF',
+                    footer: true,
+                    exportOptions: { columns: '.imprimir' },
+                    orientation: 'landscape',
+                    className: 'btnToolbar',
+                },
+                {
+                    extend: 'print',
+                    text:      '<i class="fa fa-print"></i>',
+                    titleAttr: 'Imprimir',
+                    exportOptions: { columns: '.imprimir' },
+                    className: 'btnToolbar',
+                },
+            ],
             PreDrawCallback:function(){
             $("#cargando").show();
             },
             initComplete: function () {
                // this.api().columns().every( function () {[0, 1, 9]                
+                this.api().columns('.filtro-select').every( function () {
+                    var column = this;
+                    var select = $('<select class="form-control"><option value="">Todos</option></select>')
+                        .appendTo( $(column.footer()).empty() )
+                        .on( 'change', function () {
+                            var val = $(this).val();
+                            if (val === '__sin_definir__') {
+                                column
+                                    .search('^$', true, false)
+                                    .draw();
+                            } else {
+                                var escaped = $.fn.dataTable.util.escapeRegex(val);
+                                column
+                                    .search( val ? '^'+escaped+'$' : '', true, false )
+                                    .draw();
+                            }
+                        } );
+
+                    var valores = [];
+                    var haySinDefinir = false;
+                    column.data().each( function ( d ) {
+                        var texto = $.trim( $('<div>').html(d || '').text() );
+                        if (texto) {
+                            if ($.inArray(texto, valores) === -1) {
+                                valores.push(texto);
+                            }
+                        } else {
+                            haySinDefinir = true;
+                        }
+                    } );
+                    valores.sort();
+                    $.each(valores, function ( i, valor ) {
+                        select.append( $('<option></option>').attr('value', valor).text(valor) );
+                    } );
+                    if (haySinDefinir) {
+                        select.append( $('<option></option>').attr('value', '__sin_definir__').text('Sin definir') );
+                    }
+                } );
                 $("#fcontrol").show();
                   this.fnAdjustColumnSizing();
                 $("#cargando").hide();
